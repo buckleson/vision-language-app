@@ -12,7 +12,13 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # This repo uses SHA-256 object IDs, which actions/checkout can't fetch
+      # ("couldn't find remote ref"). A plain clone detects the format itself.
+      - name: Checkout
+        run: |
+          git clone --quiet --no-checkout "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git fetch --quiet origin "${{ github.ref }}"
+          git checkout --quiet --force FETCH_HEAD
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
