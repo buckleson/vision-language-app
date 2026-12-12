@@ -160,9 +160,11 @@ jobs:
           restore-keys: pub-${{ runner.os }}-
       - uses: gradle/actions/setup-gradle@v4
       - run: flutter pub get
-      - run: flutter build apk --debug --target-platform android-arm64
+      # Release mode (AOT, fast UI) for installable test builds; signed with the
+      # debug key until a release keystore is configured.
+      - run: flutter build apk --release --target-platform android-arm64
       - uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: app-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 7

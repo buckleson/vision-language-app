@@ -77,6 +77,6 @@ Only the selected STT engine is downloaded.
 * `ci.yml` runs on PRs and on pushes to `main` and `claude/**`.
   1. `changes` uses `dorny/paths-filter` to classify the diff as `dart` (lib/test/pubspec/analysis), `android`, `ci`, or docs only.
   2. `test` runs if `dart` or `ci` changed. It runs `flutter analyze`, then **only affected tests**: `tool/affected_tests.dart` builds the reverse import graph of `lib/` and `test/` and selects the test files that import a changed file, transitively. If `pubspec.*` or `analysis_options.yaml` changed, the full suite runs.
-  3. `build-apk` runs only if `dart`, `android` or `ci` changed. It builds a debug APK (cached pub and Gradle) and uploads it as an artifact.
+  3. `build-apk` runs only if `dart`, `android` or `ci` changed. It builds an APK (cached pub and Gradle) and uploads it as an artifact (release mode, arm64, debug-signed).
   * A docs-only change runs nothing but the `changes` job.
 * `release.yml` runs on a `v*` tag. It builds `--release --split-per-abi` APKs and attaches them to a GitHub Release.
