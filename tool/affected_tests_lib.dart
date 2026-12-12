@@ -15,12 +15,16 @@ const Set<String> _globalFiles = {
 
 const String _packagePrefix = 'package:vision_live/';
 
-// Matches `import 'x'`, `export "x"` and `part 'x'` at the start of a line.
-// (`part of ...` has no quoted URI directly after `part`, so it is skipped.)
+// Matches a whole `import`/`export`/`part` directive up to its `;`, so that
+// conditional URIs (`if (...) 'x'`) are included. `part of ...` has no quoted
+// URI directly after `part`, so it is skipped.
 final RegExp _directive = RegExp(
-  r'''^\s*(?:import|export|part)\s+['"]([^'"]+)['"]''',
+  r'''^\s*(?:import|export|part)\s+['"][^;]*;''',
   multiLine: true,
 );
+
+// Every quoted URI inside a directive: the default one and each `if` target.
+final RegExp _quoted = RegExp(r'''['"]([^'"]+)['"]''');
 
 /// Resolves [uri] found in file [from] to a repo-relative path, or null if it
 /// points outside this project (dart:, other packages, absolute URLs).
@@ -41,8 +45,9 @@ Map<String, Set<String>> buildImportGraph(Map<String, String> sources) {
   return {
     for (final entry in sources.entries)
       entry.key: {
-        for (final m in _directive.allMatches(entry.value))
-          ?resolveUri(entry.key, m.group(1)!),
+        for (final d in _directive.allMatches(entry.value))
+          for (final u in _quoted.allMatches(d.group(0)!))
+            ?resolveUri(entry.key, u.group(1)!),
       },
   };
 }
@@ -51,6 +56,11 @@ Map<String, Set<String>> buildImportGraph(Map<String, String> sources) {
 /// must run. [sources] maps every .dart path under lib/ and test/ to its
 /// contents; [changed] is the list of changed paths (deleted ones included).
 List<String> affectedTests(Map<String, String> sources, List<String> changed) {
+  // Normalise Windows separators and a leading `./`.
+  changed = [
+    for (final c in changed)
+      c.replaceAll(r'\', '/').replaceFirst(RegExp(r'^\./'), ''),
+  ];
   if (changed.any(_globalFiles.contains)) return [allTests];
 
   // Reverse graph: file -> files that import/export/part it.
