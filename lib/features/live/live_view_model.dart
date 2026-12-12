@@ -44,7 +44,6 @@ CaptionText captionFor(List<ChatMessage> messages, String partialReply) {
 }
 
 /// Whether settings differ in a way that needs a new controller.
+/// A speakReplies-only change does not: it is applied via the setter.
 bool needsNewController(AppSettings a, AppSettings b) =>
-    a.sttEngine != b.sttEngine ||
-    a.speakReplies != b.speakReplies ||
-    a.locationEnabled != b.locationEnabled;
+    a.sttEngine != b.sttEngine || a.locationEnabled != b.locationEnabled;

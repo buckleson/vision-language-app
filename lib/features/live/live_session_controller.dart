@@ -50,7 +50,7 @@ class LiveSessionController extends ChangeNotifier {
   final HistoryRepository _history;
   final PromptBuilder _promptBuilder;
   final LocationService? _location;
-  final bool _speakReplies;
+  bool _speakReplies;
   final Future<String> Function(Uint8List bytes) _saveImage;
   final Future<Uint8List> Function(Uint8List bytes) _prepareAttachment;
   final DateTime Function() _now;
@@ -76,6 +76,15 @@ class LiveSessionController extends ChangeNotifier {
   /// async continuation that finds its captured value stale must not touch
   /// state.
   int _turn = 0;
+
+  /// Session epoch. Bumped by [start] and [stop]; async work that outlives
+  /// its session (writes, attachment preparation) compares it before touching
+  /// in-memory state.
+  int _epoch = 0;
+
+  Future<void>? _vlmLoad;
+  Future<void>? _sttLoad;
+  Future<void>? _vadLoad;
 
   /// Current phase of the live state machine.
   LivePhase get phase => _phase;
@@ -110,6 +119,8 @@ class LiveSessionController extends ChangeNotifier {
   Future<void> start() async {
     if (_phase != LivePhase.idle) return;
     final token = ++_turn;
+    _epoch++;
+    _preparing = 0;
     _phase = LivePhase.starting;
     _messages.clear();
     _pending.clear();
@@ -120,18 +131,11 @@ class LiveSessionController extends ChangeNotifier {
     _notify();
 
     try {
-      if (!_loadedVlm && !_vlm.isLoaded) {
-        await _vlm.load();
-        _loadedVlm = true;
-      }
-      if (!_loadedStt) {
-        await _stt.load();
-        _loadedStt = true;
-      }
-      if (!_loadedVad) {
-        await _vad.load();
-        _loadedVad = true;
-      }
+      await (_vlmLoad ??= _loadOnce(_vlmBody, () => _vlmLoad = null));
+      if (_disposed) return;
+      await (_sttLoad ??= _loadOnce(_sttBody, () => _sttLoad = null));
+      if (_disposed) return;
+      await (_vadLoad ??= _loadOnce(_vadBody, () => _vadLoad = null));
     } catch (_) {
       if (token != _turn) return;
       _fail("Couldn't load the models. Please try again.");
@@ -185,6 +189,7 @@ class LiveSessionController extends ChangeNotifier {
     final wasBusy =
         _phase == LivePhase.thinking || _phase == LivePhase.answering;
     _turn++;
+    _epoch++;
     _partialReply = '';
     final sub = _sub;
     _sub = null;
@@ -194,6 +199,12 @@ class LiveSessionController extends ChangeNotifier {
     if (wasBusy) await _quiet(_vlm.cancel);
     _phase = LivePhase.idle;
     _notify();
+  }
+
+  /// Whether replies are spoken. Turning it off silences speech in progress.
+  set speakReplies(bool value) {
+    _speakReplies = value;
+    if (!value && _phase == LivePhase.answering) unawaited(_quiet(_tts.stop));
   }
 
   /// Asks a typed question. Returns false (doing nothing) unless the session
@@ -240,16 +251,17 @@ class LiveSessionController extends ChangeNotifier {
   }
 
   Future<void> _prepare(Uint8List bytes) async {
+    final epoch = _epoch;
     _preparing++;
     try {
       final prepared = await _prepareAttachment(bytes);
-      if (_phase == LivePhase.idle) return;
+      if (epoch != _epoch) return;
       _pending.add(prepared);
     } catch (_) {
+      if (epoch != _epoch) return;
       _error = "Couldn't attach that image.";
-    } finally {
-      _preparing--;
     }
+    _preparing--;
     _notify();
   }
 
@@ -271,13 +283,17 @@ class LiveSessionController extends ChangeNotifier {
   Future<void> _bargeIn() async {
     if (_phase != LivePhase.thinking && _phase != LivePhase.answering) return;
     _turn++;
+    final sessionId = _session!.id!;
+    final epoch = _epoch;
     final partial = _partialReply;
     _partialReply = '';
     _phase = LivePhase.listening;
     _notify();
     await _quiet(_tts.stop);
     await _quiet(_vlm.cancel);
-    if (partial.isNotEmpty) await _persist(MessageRole.assistant, '$partial …');
+    if (partial.isNotEmpty) {
+      await _persist(sessionId, epoch, MessageRole.assistant, '$partial …');
+    }
   }
 
   Future<void> _onSpeechEnded(Float32List samples) async {
@@ -310,6 +326,8 @@ class LiveSessionController extends ChangeNotifier {
   /// Runs one question to completion. Every await is followed by a staleness
   /// check so a barge-in or stop() cleanly abandons the turn.
   Future<void> _runTurn(int token, String text, String? languageCode) async {
+    final session = _session!;
+    final epoch = _epoch;
     try {
       Uint8List? frame;
       try {
@@ -330,9 +348,15 @@ class LiveSessionController extends ChangeNotifier {
 
       final history = List<ChatMessage>.of(_messages);
       final isFirst = !history.any((m) => m.role == MessageRole.user);
-      await _persist(MessageRole.user, text, imagePaths: paths);
+      await _persist(
+        session.id!,
+        epoch,
+        MessageRole.user,
+        text,
+        imagePaths: paths,
+      );
       if (token != _turn) return;
-      if (isFirst) await _retitle(text);
+      if (isFirst) await _retitle(session, epoch, text);
       if (token != _turn) return;
 
       final prompt = _promptBuilder.build(
@@ -353,7 +377,9 @@ class LiveSessionController extends ChangeNotifier {
       if (token != _turn) return;
 
       final reply = _partialReply.trim();
-      if (reply.isNotEmpty) await _persist(MessageRole.assistant, reply);
+      if (reply.isNotEmpty) {
+        await _persist(session.id!, epoch, MessageRole.assistant, reply);
+      }
       if (token != _turn) return;
       _partialReply = '';
       _error = null;
@@ -374,33 +400,71 @@ class LiveSessionController extends ChangeNotifier {
     }
   }
 
+  /// Writes a message to [sessionId]. The in-memory list is only touched if
+  /// the session [epoch] is still current.
   Future<void> _persist(
+    int sessionId,
+    int epoch,
     MessageRole role,
     String text, {
     List<String> imagePaths = const [],
   }) async {
     final saved = await _history.addMessage(
       ChatMessage(
-        sessionId: _session!.id!,
+        sessionId: sessionId,
         role: role,
         text: text,
         imagePaths: imagePaths,
         createdAt: _now(),
       ),
     );
+    if (epoch != _epoch) return;
     _messages.add(saved);
     _notify();
   }
 
-  Future<void> _retitle(String text) async {
+  Future<void> _retitle(Session current, int epoch, String text) async {
     final t = text.trim();
     final title = t.length > maxTitleLength
         ? '${t.substring(0, maxTitleLength)}…'
         : t;
-    final session = _session!.copyWith(title: title);
+    final session = current.copyWith(title: title);
     await _history.updateSession(session);
+    if (epoch != _epoch) return;
     _session = session;
     _notify();
+  }
+
+  Future<void> _loadOnce(
+    Future<void> Function() body,
+    void Function() reset,
+  ) async {
+    await null;
+    try {
+      await body();
+    } catch (_) {
+      reset();
+      rethrow;
+    }
+  }
+
+  Future<void> _vlmBody() async {
+    if (_vlm.isLoaded) return;
+    await _vlm.load();
+    _loadedVlm = true;
+    if (_disposed) await _quiet(_vlm.dispose);
+  }
+
+  Future<void> _sttBody() async {
+    await _stt.load();
+    _loadedStt = true;
+    if (_disposed) await _quiet(_stt.dispose);
+  }
+
+  Future<void> _vadBody() async {
+    await _vad.load();
+    _loadedVad = true;
+    if (_disposed) await _quiet(_vad.dispose);
   }
 
   void _fail(String message) {

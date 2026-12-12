@@ -75,6 +75,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     super.didUpdateWidget(old);
     if (needsNewController(old.settings, widget.settings)) {
       unawaited(_buildController());
+    } else {
+      _controller?.speakReplies = widget.settings.speakReplies;
     }
   }
 

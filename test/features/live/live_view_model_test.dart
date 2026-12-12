@@ -56,7 +56,7 @@ void main() {
   test('needsNewController ignores nothing relevant', () {
     const a = AppSettings();
     expect(needsNewController(a, a.copyWith()), isFalse);
-    expect(needsNewController(a, a.copyWith(speakReplies: false)), isTrue);
+    expect(needsNewController(a, a.copyWith(speakReplies: false)), isFalse);
     expect(
       needsNewController(a, a.copyWith(sttEngine: SttEngine.whisper)),
       isTrue,
