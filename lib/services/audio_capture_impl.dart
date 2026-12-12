@@ -56,6 +56,10 @@ class MicAudioCapture implements AudioCapture {
             encoder: AudioEncoder.pcm16bits,
             sampleRate: 16000,
             numChannels: 1,
+            // Hands-free mode: keep our own TTS reply out of the mic so it
+            // doesn't trigger VAD barge-in.
+            echoCancel: true,
+            noiseSuppress: true,
           ),
         );
         if (_controller != controller) {
