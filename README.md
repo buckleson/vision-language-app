@@ -1,17 +1,47 @@
-# vision_live
+# Vision Live
 
-A new Flutter project.
+Point your phone camera at something, ask out loud, and get a spoken answer.
+It works like a live video call with an assistant, except that **everything
+runs on the phone**.
 
-## Getting Started
+* **Vision-language model:** [LFM3-VL-2B](https://huggingface.co/LiquidAI/LFM3-VL-2B-GGUF) (Liquid AI) via [llamadart](https://pub.dev/packages/llamadart) / llama.cpp
+* **Speech-to-text** (selectable): Qwen3-ASR-0.6B (llamadart) or Whisper base multilingual ([sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx))
+* **Hands-free turn taking:** Silero VAD. Speak while it answers to interrupt it.
+* **Spoken replies:** Android system TTS, in the language you spoke
+* **Extra images:** attach screenshots or photos from the gallery during a call, to compare with what the camera sees
+* **History:** every session, with its images, saved locally
+* **Location:** optional. It gives answers local context ("what's this building?") and can be turned on later in Settings.
 
-This project is a starting point for a Flutter application.
+## Run it
+Requirements: Flutter 3.50+, an arm64 Android phone (Android 7.0+). 8 GB RAM is recommended.
 
-A few resources to get you started if this is your first Flutter project:
+```bash
+flutter pub get
+```
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```bash
+flutter run --release
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+On first launch the app asks for permissions, then downloads about 1.5–2.2 GB of models. Use Wi-Fi.
+
+## Develop
+```bash
+flutter test
+```
+
+```bash
+flutter analyze
+```
+
+```bash
+dart run tool/affected_tests.dart --base origin/main
+```
+
+The last command lists only the tests affected by your changes. CI uses the same tool.
+
+## Docs
+* [Architecture](docs/ARCHITECTURE.md)
+* [Tech decisions (ADR 0001)](docs/adr/0001-tech-choices.md)
+* [Plan](docs/PLAN.md)
+* [Handoff: status, risks, next steps](docs/HANDOFF.md)
