@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "com.buckleson.vision_live"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler_android 13 requires compiling against API 37 (targetSdk unchanged).
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
