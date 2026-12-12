@@ -54,7 +54,7 @@ class GeoLocationService implements LocationService {
       if (!await _isServiceEnabled() || !await _isPermissionGranted()) {
         return null;
       }
-      final pos = await _getPosition();
+      final pos = await _getPosition().timeout(const Duration(seconds: 10));
       return await _name(pos);
     } catch (_) {
       return null;

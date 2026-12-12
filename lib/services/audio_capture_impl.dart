@@ -29,7 +29,7 @@ class Pcm16Decoder {
       if (v >= 0x8000) v -= 0x10000;
       out[n] = v / 32768.0;
     }
-    _carry = i < bytes.length ? bytes[i] : null;
+    if (bytes.isNotEmpty) _carry = i < bytes.length ? bytes[i] : null;
     return out;
   }
 }
