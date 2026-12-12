@@ -1,0 +1,151 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'claude/**']
+
+# One run per ref; a newer push cancels the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Classify the diff so later jobs can skip irrelevant work (e.g. docs-only).
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      dart: ${{ steps.filter.outputs.dart }}
+      android: ${{ steps.filter.outputs.android }}
+      ci: ${{ steps.filter.outputs.ci }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            dart:
+              - 'lib/**'
+              - 'test/**'
+              - 'tool/**'
+              - 'pubspec.*'
+              - 'analysis_options.yaml'
+            android:
+              - 'android/**'
+            ci:
+              - '.github/**'
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.dart == 'true' || needs.changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history so `git diff base...HEAD` works
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+          channel: stable
+          cache: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-${{ runner.os }}-
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test tool
+      - run: flutter analyze
+      - name: Self-test the test selector
+        run: dart run tool/test/affected_tests_lib_check.dart
+      - name: Select affected tests
+        id: select
+        env:
+          CI_CHANGED: ${{ needs.changes.outputs.ci }}
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          # Work out which commit to diff against.
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base="origin/$BASE_REF"
+          else
+            base="$PUSH_BEFORE"
+          fi
+
+          if [ "$CI_CHANGED" = "true" ]; then
+            selection=ALL                      # workflow changes: be thorough
+          elif [ -z "$base" ] || [[ "$base" =~ ^0+$ ]]; then
+            selection=ALL                      # new branch: no usable base
+          elif ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            selection=ALL                      # base unreachable (force push)
+          else
+            selection=$(dart run tool/affected_tests.dart --base "$base")
+          fi
+
+          {
+            echo "selection<<EOF"
+            echo "$selection"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Test selection"
+            if [ -z "$selection" ]; then
+              echo "No tests affected by this change."
+            elif [ "$selection" = "ALL" ]; then
+              echo "Running the full suite."
+            else
+              echo "Running:"
+              echo '```'
+              echo "$selection"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run tests
+        env:
+          SELECTION: ${{ steps.select.outputs.selection }}
+        run: |
+          if [ -z "$SELECTION" ]; then
+            echo "::notice::No affected tests; skipping flutter test."
+          elif [ "$SELECTION" = "ALL" ]; then
+            flutter test
+          else
+            # shellcheck disable=SC2086 # paths contain no spaces
+            flutter test $SELECTION
+          fi
+
+  build-apk:
+    needs: [changes, test]
+    # `test` may be skipped (android-only change); that must not block the
+    # build, but a failed or cancelled test must.
+    if: >-
+      always() && !failure() && !cancelled() &&
+      (needs.changes.outputs.dart == 'true' ||
+       needs.changes.outputs.android == 'true' ||
+       needs.changes.outputs.ci == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+          channel: stable
+          cache: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-${{ runner.os }}-
+      - uses: gradle/actions/setup-gradle@v4
+      - run: flutter pub get
+      - run: flutter build apk --debug --target-platform android-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 7
