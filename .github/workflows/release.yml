@@ -1,12 +1,22 @@
 name: Release
 
+# Two ways to publish:
+#  1. Bump `version:` in pubspec.yaml and push: if tag v<version> doesn't exist
+#     yet, this workflow tests, builds and publishes it (tag created here).
+#  2. Push a `v*` tag yourself.
 on:
   push:
+    branches: [main, 'claude/**']
+    paths: [pubspec.yaml]
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: write # needed to create the GitHub Release
+  contents: write # create the tag and the GitHub Release
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -19,26 +29,63 @@ jobs:
           git clone --quiet --no-checkout "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
           git fetch --quiet origin "${{ github.ref }}"
           git checkout --quiet --force FETCH_HEAD
+
+      - name: Resolve tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            ver=$(grep -E '^version:' pubspec.yaml | sed -E 's/version:[[:space:]]*([^+[:space:]]+).*/\1/')
+            tag="v${ver}"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF}" != refs/tags/* ]] && gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "::notice::Release ${tag} already exists; nothing to publish."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-java@v4
+        if: steps.tag.outputs.skip == 'false'
         with:
           distribution: temurin
           java-version: '21' # AGP lint for release builds needs JDK 21
       - uses: subosito/flutter-action@v2
+        if: steps.tag.outputs.skip == 'false'
         with:
           flutter-version: 3.50.3
           channel: stable
           cache: true
       - uses: gradle/actions/setup-gradle@v4
-      - run: flutter pub get
-      - run: flutter test
+        if: steps.tag.outputs.skip == 'false'
+      - if: steps.tag.outputs.skip == 'false'
+        run: flutter pub get
+      - if: steps.tag.outputs.skip == 'false'
+        run: flutter test
       # NOTE: release signing currently uses the debug key. Configure a
-      # keystore secret and a release signingConfig before distributing widely.
-      - run: flutter build apk --release --split-per-abi
+      # keystore secret and a release signingConfig before Play Store use.
+      - if: steps.tag.outputs.skip == 'false'
+        run: |
+          flutter build apk --release --split-per-abi
+          cd build/app/outputs/flutter-apk
+          for f in app-*-release.apk; do mv "$f" "vision-live-${{ steps.tag.outputs.tag }}-${f#app-}"; done
+          ls -la
       - uses: softprops/action-gh-release@v2
-        # On manual runs there is no tag, so only publish for real tag pushes.
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.tag.outputs.skip == 'false'
         with:
-          files: build/app/outputs/flutter-apk/*.apk
+          tag_name: ${{ steps.tag.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Vision Live ${{ steps.tag.outputs.tag }}
+          files: build/app/outputs/flutter-apk/vision-live-*.apk
           # 0.x versions are pre-releases: not yet validated on devices.
-          prerelease: ${{ startsWith(github.ref_name, 'v0.') }}
+          prerelease: ${{ startsWith(steps.tag.outputs.tag, 'v0.') }}
           generate_release_notes: true
+          body: |
+            On-device camera + voice assistant (LFM3-VL-2B, Qwen3-ASR / Whisper, Silero VAD, system TTS).
+
+            **Install:** download the `arm64-v8a` APK below on an arm64 Android 7.0+ phone (8 GB RAM recommended) and allow "install unknown apps".
+            First launch downloads ~1.5–2.2 GB of models — use Wi-Fi. Signed with a debug key (sideload only).
