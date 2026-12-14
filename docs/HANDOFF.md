@@ -41,7 +41,7 @@ The full suite has about 500 tests. `flutter analyze` and `dart format` are clea
 - **compileSdk 37,** because `permission_handler_android` requires it. minSdk is 24 (`record` needs 23).
 - **`flutter_tts` still applies the Kotlin Gradle Plugin.** Flutter warns that future versions will refuse this. Watch for a plugin update, or replace it.
 - **The repo uses SHA-256 git object IDs.** `actions/checkout` can't fetch them, so the workflows use a plain `git clone`. Don't "fix" that back.
-- **Releases:** bump `version:` in `pubspec.yaml` and push; `release.yml` tests, builds split-per-ABI APKs and publishes tag `v<version>` (0.x = pre-release). Pushing a `v*` tag also works.
+- **Releases:** bump `version:` in `pubspec.yaml` and push; `release.yml` tests, builds the arm64 APK and publishes tag `v<version>` (0.x = pre-release). Pushing a `v*` tag also works.
 - **CI test selection:** `tool/affected_tests.dart` builds the reverse import graph of `lib/` and `test/`. Changing `pubspec.*` or `analysis_options.yaml`, or anything under `.github/`, runs the full suite. A docs-only change runs nothing.
 
 ## Suggested next steps

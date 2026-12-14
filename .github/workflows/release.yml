@@ -7,7 +7,8 @@ name: Release
 on:
   push:
     branches: [main, 'claude/**']
-    paths: [pubspec.yaml]
+    # Also re-run when this workflow changes (a no-op if the release exists).
+    paths: [pubspec.yaml, .github/workflows/release.yml]
     tags: ['v*']
   workflow_dispatch:
 
@@ -70,10 +71,11 @@ jobs:
       # keystore secret and a release signingConfig before Play Store use.
       - if: steps.tag.outputs.skip == 'false'
         run: |
-          flutter build apk --release --split-per-abi
-          cd build/app/outputs/flutter-apk
-          for f in app-*-release.apk; do mv "$f" "vision-live-${{ steps.tag.outputs.tag }}-${f#app-}"; done
-          ls -la
+          # arm64 only: build.gradle.kts sets ndk.abiFilters (conflicts with --split-per-abi).
+          flutter build apk --release --target-platform android-arm64
+          mv build/app/outputs/flutter-apk/app-release.apk \
+            "build/app/outputs/flutter-apk/vision-live-${{ steps.tag.outputs.tag }}-arm64-v8a.apk"
+          ls -la build/app/outputs/flutter-apk
       - uses: softprops/action-gh-release@v2
         if: steps.tag.outputs.skip == 'false'
         with:
